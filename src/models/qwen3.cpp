@@ -10,6 +10,13 @@ void llama_model_qwen3::load_arch_hparams(llama_model_loader & ml) {
         case 64: type = LLM_TYPE_32B; break;
         default: type = LLM_TYPE_UNKNOWN;
     }
+
+    // sliding-window attention (optional - absent in standard Qwen3 GGUFs)
+    ml.get_key(LLM_KV_ATTENTION_SLIDING_WINDOW, hparams.n_swa, false);
+    if (hparams.n_swa > 0) {
+        hparams.swa_type = LLAMA_SWA_TYPE_STANDARD;
+        load_swa_pattern(ml, 4, true);
+    }
 }
 
 void llama_model_qwen3::load_arch_tensors(llama_model_loader &) {
@@ -57,11 +64,13 @@ std::unique_ptr<llm_graph_context> llama_model_qwen3::build_arch_graph(const llm
 llama_model_qwen3::graph::graph(const llm_graph_params & params) : llm_graph_context(params) {
     ggml_tensor * cur = build_backbone();
 
-    // lm_head
-    cur = build_lora_mm(model.output, cur);
+    // skip lm_head in embedding mode with pooling=none (logit tensor is too large for long-context)
+    if (!cparams.embeddings || pooling_type != LLAMA_POOLING_TYPE_NONE) {
+        cur = build_lora_mm(model.output, cur);
 
-    cb(cur, "result_output", -1);
-    res->t_logits = cur;
+        cb(cur, "result_output", -1);
+        res->t_logits = cur;
+    }
 }
 
 ggml_tensor * llama_model_qwen3::graph::build_backbone() {
